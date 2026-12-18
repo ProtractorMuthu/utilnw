@@ -74,36 +74,40 @@ def identify_service(dst_ip, dst_port, src_port):
     return service
 
 
-def fetch_geolocation(ip_str, handler):
-    """Fetches geolocation and ASN details from IPinfo."""
-    if not IPINFO_TOKEN or IPINFO_TOKEN == "YOUR_IPINFO_TOKEN_HERE":
-        return "Missing IPINFO_TOKEN"
-
+def fetch_geolocation(ip_str, handler=None):
+    """Fetches geolocation with zero API keys (IPinfo public endpoint + ip-api.com fallback)."""
+    # 1. Try IPinfo's public unauthenticated JSON endpoint (returns City, Country, Org/ASN)
     try:
-        details = handler.getDetails(ip_str)
-        data = details.all
-        city = data.get("city")
-        country = data.get("country_name") or data.get("country", "Unknown")
-        org = data.get("org") or data.get("as_name", "Unknown Org")
-
-        if city:
-            return f"{city}, {country} | {org}"
-
-        # Fallback to IPinfo Lite endpoint for free tokens
+        headers = {"Accept": "application/json", "User-Agent": "curl/8.0"}
         resp = requests.get(
-            f"https://ipinfo.io{ip_str}",
-            params={"token": IPINFO_TOKEN},
-            timeout=5,
+            f"https://ipinfo.io{ip_str}/json", headers=headers, timeout=4
         )
         if resp.status_code == 200:
-            lite = resp.json()
-            c_name = lite.get("country", "Unknown")
-            asn = lite.get("asn", "")
-            as_name = lite.get("as_name", "")
-            return f"{c_name} | {asn} {as_name}".strip()
-        return f"HTTP {resp.status_code}"
+            data = resp.json()
+            city = data.get("city", "")
+            country = data.get("country", "")
+            org = data.get("org", "Unknown Org")
+            loc = f"{city}, {country}".strip(", ")
+            return f"{loc} | {org}" if loc else org
+    except Exception:
+        pass
+
+    # 2. Automatic fallback to ip-api.com (completely free, no token, 45 req/min)
+    try:
+        resp = requests.get(f"http://ip-api.com{ip_str}", timeout=4)
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("status") == "success":
+                city = data.get("city", "")
+                country = data.get("countryCode", "")
+                org = data.get("as") or data.get("isp", "Unknown Org")
+                loc = f"{city}, {country}".strip(", ")
+                return f"{loc} | {org}" if loc else org
     except Exception as e:
         return f"Lookup error: {e}"
+
+    return "Rate limited / Unavailable"
+
 
 
 def background_enrichment(lookup_queue, flows, geo_cache, handler, lock):
